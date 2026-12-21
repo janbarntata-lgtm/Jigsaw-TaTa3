@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>เกมต่อจิ๊กซอว์ – แข่งความเร็ว</title>
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+<!-- โหลด PeerJS สำหรับเชื่อมต่อ 2 เครื่องโดยไม่ต้องใช้ Token/ฐานข้อมูล -->
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <style>
   :root{
     --bg:#eef6fc; --card:#ffffff; --primary:#7fb8e6; --primary-dark:#3d86c6;
@@ -51,7 +53,7 @@
   .overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:8rem;font-weight:700;color:#fff;background:rgba(31,51,71,.55);z-index:10}
   #oppBox{background:var(--card);border-radius:12px;padding:8px 16px;margin-bottom:12px;display:flex;gap:12px;align-items:center}
   .bar{flex:1;height:14px;background:#e3eef8;border-radius:7px;overflow:hidden}
-  .bar>div{height:100%;width:0;background:var(--warn);transition:width .4s}
+  .bar>div{height:100%;width:0;background:var(--warn);transition:width .25s}
 
   .code{font-size:4rem;font-weight:700;letter-spacing:.4em;color:var(--primary-dark);text-align:center}
   table{width:100%;border-collapse:collapse;margin-top:12px}
@@ -87,7 +89,7 @@
     <div class="seg">
       <label><input type="radio" name="mode" value="solo" checked> เล่นคนเดียว</label>
       <label><input type="radio" name="mode" value="turn"> 2 คน ผลัดกันเล่น (เครื่องเดียว)</label>
-      <label><input type="radio" name="mode" value="online"> 2 คน แข่งพร้อมกัน (2 เครื่อง)</label>
+      <label><input type="radio" name="mode" value="online"> 2 คน แข่งพร้อมกัน (2 เครื่อง - ไม่ใช้ Token)</label>
     </div>
 
     <div id="roleBox" hidden>
@@ -129,10 +131,10 @@
     <p class="msg" id="setupMsg"></p>
   </section>
 
-  <!-- ========== ห้องรอ (โหมดออนไลน์) ========== -->
+  <!-- ========== ห้องรอ (โหมดออนไลน์ PeerJS) ========== -->
   <section id="scr-lobby" class="screen card" hidden>
-    <h2>ห้องแข่ง</h2>
-    <p>บอกรหัสนี้ให้เพื่อนเพื่อเข้าห้อง</p>
+    <h2>ห้องแข่ง (เชื่อมต่อตรง 2 เครื่อง)</h2>
+    <p style="text-align:center">บอกรหัสนี้ให้เพื่อนเพื่อเข้าห้อง</p>
     <div class="code" id="lobbyCode">----</div>
     <p id="lobbyInfo" style="text-align:center"></p>
     <div class="btns" style="justify-content:center">
@@ -203,14 +205,14 @@
   </section>
 </main>
 
-<!-- ========== กล่องตั้งค่า Turso ========== -->
+<!-- ========== กล่องตั้งค่า Turso (ทางเลือกเสริมสำหรับเก็บคะแนนรวม) ========== -->
 <dialog id="dlgDb">
-  <h2>⚙️ เชื่อมต่อฐานข้อมูล Turso</h2>
+  <h2>⚙️ เชื่อมต่อฐานข้อมูล Turso (ไม่บังคับ)</h2>
   <label class="t">Database URL</label>
   <input id="dbUrl" placeholder="libsql://ชื่อฐานข้อมูล-ชื่อผู้ใช้.turso.io">
   <label class="t">Auth Token</label>
   <input id="dbToken" placeholder="eyJhbGciOi...">
-  <p class="small">ถ้ายังไม่ได้ตั้งค่า เกมจะบันทึกผลไว้ในเบราว์เซอร์เครื่องนี้แทน (โหมด 2 เครื่องต้องใช้ Turso)</p>
+  <p class="small">โหมดแข่ง 2 เครื่องไม่ต้องใช้ Turso แล้ว แต่หากต้องการเก็บตารางคะแนนรวมข้ามเครื่อง สามารถใส่ URL/Token ที่นี่ได้</p>
   <p class="msg" id="dbMsg"></p>
   <div class="btns">
     <button class="primary" id="btnDbSave">ทดสอบและบันทึก</button>
@@ -228,13 +230,11 @@ const pad = n => String(n).padStart(2, '0');
 const esc = s => String(s ?? '').replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-// แปลงมิลลิวินาทีเป็น "นาที:วินาที.ทศนิยม"
 function fmt(ms){
   const m = Math.floor(ms / 60000), s = Math.floor(ms / 1000) % 60, d = Math.floor(ms / 100) % 10;
   return `${pad(m)}:${pad(s)}.${d}`;
 }
 
-// สลับลำดับแบบสุ่ม (Fisher–Yates) โดยไม่ให้ออกมาเรียงถูกอยู่แล้ว
 function shuffle(total){
   const a = [...Array(total).keys()];
   do {
@@ -246,13 +246,12 @@ function shuffle(total){
   return a;
 }
 
-// สลับหน้าจอ
 function show(name){
   document.querySelectorAll('.screen').forEach(s => s.hidden = (s.id !== 'scr-' + name));
 }
 
 /* =====================================================================
-   ส่วนที่ 2 : เชื่อมต่อฐานข้อมูล Turso ผ่าน HTTP API (/v2/pipeline)
+   ส่วนที่ 2 : เชื่อมต่อฐานข้อมูล Turso (ทางเลือกเสริมสำหรับตารางคะแนน)
    ===================================================================== */
 const DB = {
   url:   localStorage.getItem('turso_url')   || '',
@@ -267,7 +266,6 @@ function toArg(v){
   return { type: 'text', value: String(v) };
 }
 
-// ฟังก์ชันหลักสำหรับรันคำสั่ง SQL  —  ใช้ ? แทนค่าที่ส่งเข้ามาเสมอ (กัน SQL Injection)
 async function sql(query, params = []){
   const url = DB.url.replace(/^libsql:\/\//, 'https://').replace(/\/$/, '') + '/v2/pipeline';
   const res = await fetch(url, {
@@ -282,7 +280,6 @@ async function sql(query, params = []){
   const data = await res.json();
   const r = data.results[0];
   if (r.type === 'error') throw new Error(r.error.message);
-
   const { cols, rows, affected_row_count } = r.response.result;
   const out = rows.map(row => {
     const obj = {};
@@ -297,7 +294,6 @@ async function sql(query, params = []){
   return out;
 }
 
-// สร้างตารางถ้ายังไม่มี (ดูคำอธิบายแต่ละคอลัมน์ใน schema.sql)
 async function initTables(){
   await sql(`CREATE TABLE IF NOT EXISTS results (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -308,25 +304,11 @@ async function initTables(){
       mode        TEXT    NOT NULL,
       room_code   TEXT,
       created_at  TEXT    NOT NULL)`);
-  await sql(`CREATE TABLE IF NOT EXISTS rooms (
-      code           TEXT PRIMARY KEY,
-      pieces         INTEGER NOT NULL,
-      image          TEXT    NOT NULL,
-      order_json     TEXT    NOT NULL,
-      host_name      TEXT    NOT NULL,
-      guest_name     TEXT,
-      status         TEXT    NOT NULL DEFAULT 'waiting',
-      started_at     INTEGER,
-      host_progress  INTEGER DEFAULT 0,
-      guest_progress INTEGER DEFAULT 0,
-      host_time      INTEGER,
-      guest_time     INTEGER,
-      created_at     INTEGER NOT NULL)`);
 }
 
 function updateDbStatus(){
   $('dbStatus').classList.toggle('on', DB.ready);
-  $('btnDb').title = DB.ready ? 'เชื่อมต่อ Turso แล้ว' : 'ยังไม่ได้เชื่อมต่อ (บันทึกในเครื่อง)';
+  $('btnDb').title = DB.ready ? 'เชื่อมต่อ Turso แล้ว' : 'ยังไม่ได้เชื่อมต่อ (บันทึกคะแนนในเครื่อง)';
 }
 
 /* =====================================================================
@@ -342,7 +324,6 @@ async function saveResult(r){
       return;
     } catch (e){ console.error('บันทึกลง Turso ไม่สำเร็จ', e); }
   }
-  // สำรอง: เก็บในเบราว์เซอร์
   const list = JSON.parse(localStorage.getItem('local_results') || '[]');
   list.push(row);
   localStorage.setItem('local_results', JSON.stringify(list));
@@ -363,7 +344,7 @@ async function loadBoard(){
       rows = JSON.parse(localStorage.getItem('local_results') || '[]')
         .filter(r => !p || r.pieces == p)
         .sort((a, b) => a.time_ms - b.time_ms).slice(0, 20);
-      $('boardSrc').textContent = 'ข้อมูลในเครื่องนี้ (ยังไม่ได้เชื่อม Turso)';
+      $('boardSrc').textContent = 'ข้อมูลในเครื่องนี้';
     }
   } catch (e){
     $('boardBody').innerHTML = `<tr><td colspan="7">โหลดไม่สำเร็จ: ${esc(e.message)}</td></tr>`;
@@ -378,7 +359,7 @@ async function loadBoard(){
 }
 
 /* =====================================================================
-   ส่วนที่ 4 : จัดการรูปภาพ (ครอปเป็นสี่เหลี่ยมจัตุรัสและย่อขนาด)
+   ส่วนที่ 4 : จัดการรูปภาพ
    ===================================================================== */
 const IMG_SIZE = 500;
 
@@ -387,7 +368,7 @@ function cropToSquare(img){
   c.width = c.height = IMG_SIZE;
   const s = Math.min(img.width, img.height);
   c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, IMG_SIZE, IMG_SIZE);
-  return c.toDataURL('image/jpeg', 0.8);   // ข้อความ base64 ขนาดเล็ก ส่งเข้าฐานข้อมูลได้
+  return c.toDataURL('image/jpeg', 0.75);
 }
 
 function loadImageFile(file){
@@ -403,7 +384,6 @@ function loadImageFile(file){
   });
 }
 
-// รูปตั้งต้น (วาดด้วยโค้ด) กรณีไม่ได้แนบรูป
 function defaultImage(){
   const c = document.createElement('canvas');
   c.width = c.height = IMG_SIZE;
@@ -421,12 +401,11 @@ function defaultImage(){
   g.globalAlpha = 1; g.fillStyle = '#1f3347';
   g.font = 'bold 72px Sarabun, sans-serif'; g.textAlign = 'center';
   g.fillText('JIGSAW', IMG_SIZE / 2, IMG_SIZE / 2 + 24);
-  return c.toDataURL('image/jpeg', 0.85);
+  return c.toDataURL('image/jpeg', 0.8);
 }
 
 /* =====================================================================
-   ส่วนที่ 5 : ตัวเกมจิ๊กซอว์ (คลิกสองชิ้นเพื่อสลับตำแหน่ง)
-   order[ตำแหน่ง] = หมายเลขชิ้น   → ต่อเสร็จเมื่อ order[i] === i ทุกช่อง
+   ส่วนที่ 5 : ตัวเกมจิ๊กซอว์
    ===================================================================== */
 class Puzzle {
   constructor(el, img, n, order, callbacks){
@@ -455,10 +434,10 @@ class Puzzle {
   paintAll(){ this.tiles.forEach((_, p) => this.paint(p)); }
   click(pos){
     if (!this.enabled) return;
-    if (this.sel < 0){ this.sel = pos; this.paint(pos); return; }   // เลือกชิ้นแรก
+    if (this.sel < 0){ this.sel = pos; this.paint(pos); return; }
     const a = this.sel; this.sel = -1;
     if (a !== pos){
-      [this.order[a], this.order[pos]] = [this.order[pos], this.order[a]];  // สลับ
+      [this.order[a], this.order[pos]] = [this.order[pos], this.order[a]];
       this.moves++;
     }
     this.paint(a); this.paint(pos);
@@ -474,7 +453,7 @@ class Puzzle {
 }
 
 /* =====================================================================
-   ส่วนที่ 6 : ตัวจับเวลา / นับถอยหลัง / การ poll ข้อมูล
+   ส่วนที่ 6 : ตัวจับเวลา / นับถอยหลัง / จัดการ PeerJS
    ===================================================================== */
 const timer = {
   start: 0, id: null,
@@ -490,7 +469,6 @@ const timer = {
   }
 };
 
-// นับถอยหลังจนถึงเวลา untilMs (epoch ms)
 function countdown(untilMs){
   return new Promise(resolve => {
     const ov = $('countdown'); ov.hidden = false;
@@ -504,22 +482,21 @@ function countdown(untilMs){
   });
 }
 
-const state = { mode: 'solo', n: 4, image: null, puzzle: null, pollId: null, room: null, onMove: null };
+const PEER_PREFIX = 'jigsaw-tata3-';
+const state = { mode: 'solo', n: 4, image: null, puzzle: null, peer: null, conn: null, room: null, onMove: null };
 
-function poll(fn, ms = 1500){
-  stopPoll();
-  const run = async () => { try { await fn(); } catch (e){ console.error(e); } };
-  run();
-  state.pollId = setInterval(run, ms);
+function closePeer(){
+  if (state.conn) { try { state.conn.close(); } catch(e){} state.conn = null; }
+  if (state.peer) { try { state.peer.destroy(); } catch(e){} state.peer = null; }
 }
-function stopPoll(){ clearInterval(state.pollId); state.pollId = null; }
 
 function leaveGame(){
-  stopPoll();
+  closePeer();
   if (timer.id) timer.stop();
   if (state.puzzle) state.puzzle.enabled = false;
   $('countdown').hidden = true;
   state.onMove = null;
+  state.room = null;
 }
 
 /* =====================================================================
@@ -557,7 +534,7 @@ function startSolo(name){
   });
 }
 
-/* ---------- โหมด 2 : ผลัดกันเล่นบนเครื่องเดียว (ใช้ภาพสลับชุดเดียวกัน) ---------- */
+/* ---------- โหมด 2 : ผลัดกันเล่นบนเครื่องเดียว ---------- */
 function startTurn(names){
   $('oppBox').hidden = true;
   const order = shuffle(state.n ** 2);
@@ -596,106 +573,141 @@ function showResult(title, html){
   show('result');
 }
 
-/* ---------- โหมด 3 : แข่งพร้อมกัน 2 เครื่องผ่าน Turso ---------- */
-async function hostRoom(name){
-  const order = shuffle(state.n ** 2);
-  let code;
-  for (let i = 0; ; i++){
-    code = String(Math.floor(1000 + Math.random() * 9000));
-    try {
-      await sql(`INSERT INTO rooms (code, pieces, image, order_json, host_name, status, created_at)
-                 VALUES (?, ?, ?, ?, ?, 'waiting', ?)`,
-        [code, state.n ** 2, state.image, JSON.stringify(order), name, Date.now()]);
-      break;
-    } catch (e){
-      if (i >= 4 || !/UNIQUE|constraint/i.test(e.message)) throw e;   // รหัสซ้ำ → สุ่มใหม่
-    }
-  }
-  state.room = { code, order, role: 'host', me: name, opp: null };
-  $('lobbyCode').textContent = code;
-  $('lobbyInfo').textContent = 'รอผู้เล่นคนที่ 2 เข้าห้อง...';
-  $('btnHostStart').hidden = true;
-  show('lobby');
-  poll(async () => {
-    const [r] = await sql('SELECT guest_name FROM rooms WHERE code = ?', [code]);
-    if (r?.guest_name){
-      state.room.opp = r.guest_name;
-      $('lobbyInfo').textContent = `✅ ${r.guest_name} เข้าห้องแล้ว พร้อมแข่ง!`;
+/* ---------- โหมด 3 : แข่งพร้อมกัน 2 เครื่องผ่าน PeerJS (ไม่ใช้ Token) ---------- */
+function sendPeer(data){
+  if (state.conn && state.conn.open) state.conn.send(data);
+}
+
+function setupConnHandlers(){
+  const conn = state.conn;
+  conn.on('data', msg => {
+    const R = state.room;
+    if (!R) return;
+
+    if (msg.type === 'join' && R.role === 'host'){
+      R.opp = msg.name;
+      $('lobbyInfo').textContent = `✅ ${msg.name} เข้าห้องแล้ว พร้อมแข่ง!`;
       $('btnHostStart').hidden = false;
+      // ส่งข้อมูลตั้งต้นให้ฝั่ง Guest
+      sendPeer({
+        type: 'init',
+        hostName: R.me,
+        n: state.n,
+        image: state.image,
+        order: R.order
+      });
+    }
+    else if (msg.type === 'init' && R.role === 'guest'){
+      R.opp = msg.hostName;
+      state.n = msg.n;
+      state.image = msg.image;
+      R.order = msg.order;
+      $('lobbyInfo').textContent = `เข้าห้องของ ${msg.hostName} แล้ว — รอเจ้าของห้องกดเริ่ม (${msg.n * msg.n} ชิ้น)`;
+    }
+    else if (msg.type === 'start' && R.role === 'guest'){
+      beginOnline(Date.now() + 3500);
+    }
+    else if (msg.type === 'progress'){
+      $('oppBar').style.width = msg.progress + '%';
+      if (R.oppTime === null) $('oppText').textContent = msg.progress + '%';
+    }
+    else if (msg.type === 'done'){
+      R.oppTime = msg.time_ms;
+      R.oppMoves = msg.moves;
+      $('oppBar').style.width = msg.time_ms < 0 ? $('oppBar').style.width : '100%';
+      $('oppText').textContent = msg.time_ms < 0 ? 'ยอมแพ้' : '🏁 เสร็จแล้ว ' + fmt(msg.time_ms);
+      if (R.myTime !== null) finishOnline();
+    }
+  });
+
+  conn.on('close', () => {
+    if (state.room && state.room.myTime === null && state.room.oppTime === null){
+      alert('คู่แข่งตัดการเชื่อมต่อออกจากห้อง');
+      leaveGame();
+      show('setup');
     }
   });
 }
 
-async function hostStart(){
-  const startedAt = Date.now() + 4000;    // ให้เวลาอีกฝั่งเห็นสถานะก่อนเริ่มจริง
-  await sql(`UPDATE rooms SET status = 'playing', started_at = ? WHERE code = ?`, [startedAt, state.room.code]);
-  beginOnline(startedAt);
-}
+function hostRoom(name){
+  closePeer();
+  const code = String(Math.floor(1000 + Math.random() * 9000));
+  const order = shuffle(state.n ** 2);
+  state.room = { code, order, role: 'host', me: name, opp: null, myTime: null, oppTime: null };
 
-async function joinRoom(name, code){
-  const [r] = await sql(`SELECT pieces, image, order_json, host_name, guest_name, status
-                           FROM rooms WHERE code = ?`, [code]);
-  if (!r) throw new Error('ไม่พบห้องรหัสนี้');
-  if (r.guest_name || r.status !== 'waiting') throw new Error('ห้องนี้เต็มหรือเริ่มแข่งไปแล้ว');
-  const upd = await sql('UPDATE rooms SET guest_name = ? WHERE code = ? AND guest_name IS NULL', [name, code]);
-  if (!upd.affected) throw new Error('มีคนเข้าห้องนี้ไปก่อนแล้ว');
-
-  state.n = Math.sqrt(r.pieces);
-  state.image = r.image;
-  state.room = { code, order: JSON.parse(r.order_json), role: 'guest', me: name, opp: r.host_name };
   $('lobbyCode').textContent = code;
-  $('lobbyInfo').textContent = `เข้าห้องของ ${r.host_name} แล้ว — รอเจ้าของห้องกดเริ่ม (${r.pieces} ชิ้น)`;
+  $('lobbyInfo').textContent = 'กำลังสร้างห้องเชื่อมต่อ...';
   $('btnHostStart').hidden = true;
   show('lobby');
-  poll(async () => {
-    const [s] = await sql('SELECT status, started_at FROM rooms WHERE code = ?', [code]);
-    if (s?.status === 'playing') beginOnline(s.started_at);
+
+  const peer = new Peer(PEER_PREFIX + code);
+  state.peer = peer;
+
+  peer.on('open', () => {
+    $('lobbyInfo').textContent = 'รอผู้เล่นคนที่ 2 เข้าห้อง...';
+  });
+
+  peer.on('connection', conn => {
+    if (state.conn){ conn.close(); return; } // รับได้แค่ 1 คน
+    state.conn = conn;
+    setupConnHandlers();
+  });
+
+  peer.on('error', err => {
+    if (err.type === 'unavailable-id'){
+      hostRoom(name); // รหัสห้องซ้ำ ลองสุ่มใหม่
+    } else {
+      alert('เกิดข้อผิดพลาดในการสร้างห้อง: ' + err.message);
+      leaveGame(); show('setup');
+    }
   });
 }
 
-// ส่งความคืบหน้าแบบไม่ยิงคำขอซ้อนกัน (ส่งค่าล่าสุดเสมอ)
-function makeSender(fn){
-  let busy = false, next = null;
-  const send = async v => {
-    if (busy){ next = v; return; }
-    busy = true;
-    try { await fn(v); } catch (e){ console.error(e); }
-    busy = false;
-    if (next !== null){ const n = next; next = null; send(n); }
-  };
-  return send;
+function hostStart(){
+  sendPeer({ type: 'start' });
+  beginOnline(Date.now() + 3500);
+}
+
+function joinRoom(name, code){
+  closePeer();
+  state.room = { code, order: null, role: 'guest', me: name, opp: null, myTime: null, oppTime: null };
+
+  $('lobbyCode').textContent = code;
+  $('lobbyInfo').textContent = 'กำลังเชื่อมต่อไปยังห้อง...';
+  $('btnHostStart').hidden = true;
+  show('lobby');
+
+  const peer = new Peer();
+  state.peer = peer;
+
+  peer.on('open', () => {
+    const conn = peer.connect(PEER_PREFIX + code, { reliable: true });
+    state.conn = conn;
+    setupConnHandlers();
+    conn.on('open', () => {
+      sendPeer({ type: 'join', name });
+    });
+  });
+
+  peer.on('error', err => {
+    alert('เข้าห้องไม่สำเร็จ: ตรวจสอบรหัสห้อง 4 หลักให้ถูกต้อง (' + err.type + ')');
+    leaveGame(); show('setup');
+  });
 }
 
 function beginOnline(startedAt){
-  stopPoll();
   const R = state.room;
-  const me = R.role, opp = me === 'host' ? 'guest' : 'host';   // ใช้ได้แค่ 2 ค่านี้เท่านั้น
   R.myTime = null; R.oppTime = null;
   $('oppBox').hidden = false;
-  $('oppName').textContent = R.opp;
+  $('oppName').textContent = R.opp || 'คู่แข่ง';
   $('oppBar').style.width = '0%';
   $('oppText').textContent = '0%';
 
-  const sendProgress = makeSender(p =>
-    sql(`UPDATE rooms SET ${me}_progress = ? WHERE code = ?`, [p, R.code]));
-  state.onMove = p => sendProgress(p.progress());
-
-  // อ่านสถานะคู่แข่งทุก 1.5 วินาที
-  poll(async () => {
-    const [r] = await sql(`SELECT ${opp}_progress AS p, ${opp}_time AS t FROM rooms WHERE code = ?`, [R.code]);
-    if (!r) return;
-    $('oppBar').style.width = (r.p || 0) + '%';
-    if (r.t !== null){
-      R.oppTime = r.t;
-      $('oppText').textContent = r.t < 0 ? 'ยอมแพ้' : '🏁 เสร็จแล้ว ' + fmt(r.t);
-    } else $('oppText').textContent = (r.p || 0) + '%';
-    if (R.myTime !== null && R.oppTime !== null) finishOnline();
-    else if (R.myTime !== null) renderOnlineWaiting();
-  });
+  state.onMove = p => sendPeer({ type: 'progress', progress: p.progress() });
 
   playRound(R.me, R.order, startedAt, async r => {
     R.myTime = r.time_ms; R.myMoves = r.moves;
-    await sql(`UPDATE rooms SET ${me}_time = ?, ${me}_progress = 100 WHERE code = ?`, [r.time_ms, R.code]);
+    sendPeer({ type: 'done', time_ms: r.time_ms, moves: r.moves });
     await saveResult({ player_name: R.me, pieces: state.n ** 2, ...r, mode: 'online', room_code: R.code });
     if (R.oppTime !== null) finishOnline(); else renderOnlineWaiting();
   });
@@ -711,9 +723,8 @@ function renderOnlineWaiting(){
 
 function finishOnline(){
   const R = state.room;
-  stopPoll();
   const a = { name: R.me, time_ms: R.myTime, moves: R.myMoves ?? '-' };
-  const b = { name: R.opp, time_ms: R.oppTime, moves: '-' };
+  const b = { name: R.opp, time_ms: R.oppTime, moves: R.oppMoves ?? '-' };
   if (a.time_ms < 0 && b.time_ms < 0) showResult('ผลการแข่งขัน', '<p>ทั้งสองคนยอมแพ้ ไม่มีผู้ชนะ</p>');
   else if (a.time_ms < 0) showResult('ผลการแข่งขัน', `<p class="win">🏆 ${esc(b.name)} ชนะ!</p><p>คุณยอมแพ้</p>`);
   else if (b.time_ms < 0) showResult('ผลการแข่งขัน', `<p class="win">🏆 ${esc(a.name)} ชนะ!</p><p>${esc(b.name)} ยอมแพ้ · เวลาของคุณ ${a.time_ms >= 0 ? fmt(a.time_ms) : '-'}</p>`);
@@ -731,7 +742,7 @@ function refreshSetupForm(){
   $('name2Box').hidden = state.mode !== 'turn';
   $('codeBox').hidden = !(online && role === 'guest');
   $('puzzleOpts').hidden = online && role === 'guest';
-  $('setupMsg').textContent = online && !DB.ready ? 'โหมดนี้ต้องเชื่อมต่อ Turso ก่อน (กดปุ่ม ⚙️ ฐานข้อมูล)' : '';
+  $('setupMsg').textContent = '';
 }
 document.querySelectorAll('input[name=mode], input[name=role]').forEach(el => el.onchange = refreshSetupForm);
 
@@ -750,31 +761,23 @@ $('btnStart').onclick = async () => {
   state.n = Math.sqrt(Number($('pieces').value));
   if (!state.image) state.image = $('preview').src;
 
-  try {
-    if (state.mode === 'solo') startSolo(name1);
-    else if (state.mode === 'turn'){
-      const name2 = $('name2').value.trim();
-      if (!name2) { msg.textContent = 'กรุณากรอกชื่อผู้เล่นคนที่ 2'; return; }
-      startTurn([name1, name2]);
-    } else {
-      if (!DB.ready) { msg.textContent = 'โหมดนี้ต้องเชื่อมต่อ Turso ก่อน'; return; }
-      const role = document.querySelector('input[name=role]:checked').value;
-      $('btnStart').disabled = true;
-      if (role === 'host') await hostRoom(name1);
-      else {
-        const code = $('roomCodeIn').value.trim();
-        if (!/^\d{4}$/.test(code)) { msg.textContent = 'รหัสห้องต้องเป็นตัวเลข 4 หลัก'; return; }
-        await joinRoom(name1, code);
-      }
+  if (state.mode === 'solo') startSolo(name1);
+  else if (state.mode === 'turn'){
+    const name2 = $('name2').value.trim();
+    if (!name2) { msg.textContent = 'กรุณากรอกชื่อผู้เล่นคนที่ 2'; return; }
+    startTurn([name1, name2]);
+  } else {
+    const role = document.querySelector('input[name=role]:checked').value;
+    if (role === 'host') hostRoom(name1);
+    else {
+      const code = $('roomCodeIn').value.trim();
+      if (!/^\d{4}$/.test(code)) { msg.textContent = 'รหัสห้องต้องเป็นตัวเลข 4 หลัก'; return; }
+      joinRoom(name1, code);
     }
-  } catch (e){
-    msg.textContent = 'เกิดข้อผิดพลาด: ' + e.message;
-  } finally {
-    $('btnStart').disabled = false;
   }
 };
 
-$('btnHostStart').onclick = () => hostStart().catch(e => alert(e.message));
+$('btnHostStart').onclick = () => hostStart();
 $('btnLeave').onclick = () => { leaveGame(); show('setup'); };
 $('chkHint').onchange = e => state.puzzle?.setHint(e.target.checked);
 
@@ -785,7 +788,7 @@ $('btnGiveUp').onclick = async () => {
     R.myTime = -1;
     if (timer.id) timer.stop();
     state.puzzle.enabled = false;
-    await sql(`UPDATE rooms SET ${R.role}_time = -1 WHERE code = ?`, [R.code]).catch(console.error);
+    sendPeer({ type: 'done', time_ms: -1, moves: '-' });
     if (R.oppTime !== null) finishOnline(); else renderOnlineWaiting();
   } else {
     leaveGame(); show('setup');
@@ -799,7 +802,7 @@ document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => {
 });
 $('boardPieces').onchange = loadBoard;
 
-// ----- กล่องตั้งค่าฐานข้อมูล -----
+// ----- กล่องตั้งค่าฐานข้อมูล (ทางเลือกเสริม) -----
 $('btnDb').onclick = () => {
   $('dbUrl').value = DB.url; $('dbToken').value = DB.token; $('dbMsg').textContent = '';
   $('dlgDb').showModal();
@@ -808,7 +811,7 @@ $('btnDbClose').onclick = () => $('dlgDb').close();
 $('btnDbClear').onclick = () => {
   DB.url = DB.token = '';
   localStorage.removeItem('turso_url'); localStorage.removeItem('turso_token');
-  updateDbStatus(); refreshSetupForm(); $('dlgDb').close();
+  updateDbStatus(); $('dlgDb').close();
 };
 $('btnDbSave').onclick = async () => {
   DB.url = $('dbUrl').value.trim(); DB.token = $('dbToken').value.trim();
@@ -816,12 +819,12 @@ $('btnDbSave').onclick = async () => {
   try {
     await initTables();
     localStorage.setItem('turso_url', DB.url); localStorage.setItem('turso_token', DB.token);
-    $('dbMsg').style.color = 'var(--ok)'; $('dbMsg').textContent = '✅ เชื่อมต่อสำเร็จและสร้างตารางเรียบร้อย';
+    $('dbMsg').style.color = 'var(--ok)'; $('dbMsg').textContent = '✅ เชื่อมต่อสำเร็จ';
   } catch (e){
     DB.url = localStorage.getItem('turso_url') || ''; DB.token = localStorage.getItem('turso_token') || '';
     $('dbMsg').style.color = 'var(--bad)'; $('dbMsg').textContent = '❌ เชื่อมต่อไม่ได้: ' + e.message;
   }
-  updateDbStatus(); refreshSetupForm();
+  updateDbStatus();
 };
 
 // ----- เริ่มต้นโปรแกรม -----
